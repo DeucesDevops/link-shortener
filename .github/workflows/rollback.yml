@@ -1,0 +1,25 @@
+# Put an earlier image back: pick the environment and a previous commit SHA.
+name: rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [dev, prod]
+      image_tag:
+        description: Git SHA of the image to go back to (see the ECR repository or earlier ci runs)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  rollback:
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: ${{ inputs.environment }}
+      image_tag: ${{ inputs.image_tag }}
+    secrets: inherit

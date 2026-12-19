@@ -1,0 +1,54 @@
+# Daily: has anyone changed dev by hand in the console?
+# -refresh-only compares the real resources with Terraform's state, so the
+# image tag passed in doesn't matter. Exit code 2 means drift.
+name: drift-check
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stack: infra/envs/dev
+            args: -refresh-only -var-file=dev.tfvars -var image_tag=drift-check -var ecr_registry=drift-check
+          - stack: infra/imported # remove once the ClickOps server is gone (week 6)
+            args: ""
+    defaults:
+      run:
+        working-directory: ${{ matrix.stack }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEV_PLAN_ROLE_ARN }}
+          aws-region: eu-west-2
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: terraform init -input=false
+      - id: plan
+        run: |
+          set +e
+          terraform plan -input=false -no-color -detailed-exitcode -lock=false ${{ matrix.args }} > plan.txt
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          cat plan.txt
+          [ "$code" = "1" ] && exit 1 || exit 0
+      - name: Alert Slack on drift
+        if: steps.plan.outputs.code == '2'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          curl -sS -X POST -H 'Content-type: application/json' \
+            --data "{\"text\":\":warning: Drift in \`${{ matrix.stack }}\`: someone changed it outside Terraform. ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
+            "$SLACK_WEBHOOK_URL"

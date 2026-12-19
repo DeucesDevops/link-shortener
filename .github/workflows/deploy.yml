@@ -1,0 +1,74 @@
+# Deploying = terraform apply with a new image tag. Called by ci.yml and rollback.yml.
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      image_tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [dev, prod]
+      image_tag:
+        description: Git SHA of an image already in ECR
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # Each GitHub environment holds its own AWS_DEPLOY_ROLE_ARN.
+    # "prod" has you as a required reviewer, so prod waits for your approval.
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: infra/envs/${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-west-2
+
+      - uses: aws-actions/amazon-ecr-login@v2
+        with:
+          registries: ${{ vars.SHARED_ACCOUNT_ID }}
+
+      - uses: sigstore/cosign-installer@v3
+
+      - name: Only deploy images this repo signed
+        run: |
+          cosign verify \
+            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${{ vars.ECR_REGISTRY }}/link-shortener:${{ inputs.image_tag }}" > /dev/null
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - run: terraform init -input=false
+
+      - name: Apply
+        run: >
+          terraform apply -input=false -auto-approve
+          -var-file=${{ inputs.environment }}.tfvars
+          -var image_tag=${{ inputs.image_tag }}
+          -var ecr_registry=${{ vars.ECR_REGISTRY }}
+
+      - name: Smoke test
+        run: ../../../scripts/smoke-test.sh "$(terraform output -raw url)"

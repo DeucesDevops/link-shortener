@@ -1,0 +1,5 @@
+# For running Terraform from your laptop: cp backend.hcl.example backend.hcl,
+# then: az login && terraform init -backend-config=backend.hcl
+resource_group_name  = "rg-tfstate"
+storage_account_name = "sttfstateXXXXXX"
+container_name       = "tfstate"

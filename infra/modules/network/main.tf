@@ -7,6 +7,22 @@ variable "cidr" {
   default = "10.20.0.0/16"
 }
 
+variable "transit_gateway_id" {
+  description = "Week 9: the landing zone's Transit Gateway. Set it and this VPC uses the central egress VPC instead of its own NAT gateway."
+  type        = string
+  default     = ""
+}
+
+variable "flow_logs_bucket_arn" {
+  description = "Week 9: the organisation flow logs bucket. Empty = no flow logs."
+  type        = string
+  default     = ""
+}
+
+locals {
+  use_tgw = var.transit_gateway_id != ""
+}
+
 data "aws_availability_zones" "available" {
   state = "available"
 }
@@ -45,12 +61,14 @@ resource "aws_subnet" "private" {
 }
 
 resource "aws_eip" "nat" {
+  count  = local.use_tgw ? 0 : 1
   domain = "vpc"
   tags   = { Name = "${var.name}-nat" }
 }
 
 resource "aws_nat_gateway" "this" {
-  allocation_id = aws_eip.nat.id
+  count         = local.use_tgw ? 0 : 1
+  allocation_id = aws_eip.nat[0].id
   subnet_id     = aws_subnet.public[0].id
   tags          = { Name = var.name }
   depends_on    = [aws_internet_gateway.this]
@@ -65,13 +83,35 @@ resource "aws_route_table" "public" {
   tags = { Name = "${var.name}-public" }
 }
 
+# Private subnets leave through this VPC's own NAT, or (week 9) through the
+# Transit Gateway to the central egress VPC.
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.this.id
   route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.this.id
+    cidr_block         = "0.0.0.0/0"
+    nat_gateway_id     = one(aws_nat_gateway.this[*].id) # null when using the hub
+    transit_gateway_id = local.use_tgw ? var.transit_gateway_id : null
   }
-  tags = { Name = "${var.name}-private" }
+  tags       = { Name = "${var.name}-private" }
+  depends_on = [aws_ec2_transit_gateway_vpc_attachment.hub]
+}
+
+resource "aws_ec2_transit_gateway_vpc_attachment" "hub" {
+  count                                           = local.use_tgw ? 1 : 0
+  transit_gateway_id                              = var.transit_gateway_id
+  vpc_id                                          = aws_vpc.this.id
+  subnet_ids                                      = aws_subnet.private[*].id
+  transit_gateway_default_route_table_association = false
+  transit_gateway_default_route_table_propagation = false
+  tags                                            = { Name = var.name }
+}
+
+resource "aws_flow_log" "this" {
+  count                = var.flow_logs_bucket_arn == "" ? 0 : 1
+  vpc_id               = aws_vpc.this.id
+  traffic_type         = "ALL"
+  log_destination_type = "s3"
+  log_destination      = var.flow_logs_bucket_arn
 }
 
 resource "aws_route_table_association" "public" {
@@ -89,3 +129,7 @@ resource "aws_route_table_association" "private" {
 output "vpc_id" { value = aws_vpc.this.id }
 output "public_subnet_ids" { value = aws_subnet.public[*].id }
 output "private_subnet_ids" { value = aws_subnet.private[*].id }
+output "transit_gateway_attachment_id" {
+  description = "Add this to SPOKE_ATTACHMENTS in aws-landing-zone so the hub associates it."
+  value       = coalesce(one(aws_ec2_transit_gateway_vpc_attachment.hub[*].id), "")
+}

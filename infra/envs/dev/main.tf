@@ -53,15 +53,26 @@ variable "slack_channel_id" {
   type    = string
   default = ""
 }
+variable "transit_gateway_id" {
+  description = "Week 9: aws-landing-zone network output. Empty = this VPC keeps its own NAT."
+  type        = string
+  default     = ""
+}
+variable "flow_logs_bucket_arn" {
+  type    = string
+  default = ""
+}
 
 locals {
   name = "link-shortener-${var.environment}"
 }
 
 module "network" {
-  source = "../../modules/network"
-  name   = local.name
-  cidr   = var.vpc_cidr
+  source               = "../../modules/network"
+  name                 = local.name
+  cidr                 = var.vpc_cidr
+  transit_gateway_id   = var.transit_gateway_id
+  flow_logs_bucket_arn = var.flow_logs_bucket_arn
 }
 
 module "alb" {
@@ -109,6 +120,10 @@ module "monitoring" {
   alert_email             = var.alert_email
   slack_team_id           = var.slack_team_id
   slack_channel_id        = var.slack_channel_id
+}
+
+output "transit_gateway_attachment_id" {
+  value = module.network.transit_gateway_attachment_id
 }
 
 output "url" {

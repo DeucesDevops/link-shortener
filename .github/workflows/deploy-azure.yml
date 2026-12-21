@@ -1,0 +1,80 @@
+# Same app, on Azure: build, push to the shared ACR, terraform apply, smoke test.
+# Run it by hand while you learn (Actions > deploy-azure > Run workflow).
+name: deploy-azure
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [dev]
+        default: dev
+
+permissions:
+  contents: read
+  id-token: write # GitHub OIDC token, exchanged for an Entra ID token
+
+env:
+  # azurerm provider and backend use the OIDC token; no client secret.
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # The GitHub environment "azure-dev" holds the AZURE_* variables. The federated
+    # credential in azure-landing-zone trusts repo:<owner>/link-shortener:environment:azure-dev.
+    environment: azure-${{ inputs.environment }}
+    concurrency:
+      group: deploy-azure-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and push to the shared ACR
+        env:
+          ACR: ${{ vars.ACR_LOGIN_SERVER }}
+        run: |
+          az acr login --name "${ACR%%.*}"
+          docker build -t "$ACR/link-shortener:${GITHUB_SHA}" .
+          docker push "$ACR/link-shortener:${GITHUB_SHA}"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Init
+        working-directory: infra-azure/envs/${{ inputs.environment }}
+        run: >
+          terraform init -input=false
+          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
+          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+          -backend-config="container_name=tfstate"
+
+      - name: Apply
+        working-directory: infra-azure/envs/${{ inputs.environment }}
+        run: >
+          terraform apply -input=false -auto-approve
+          -var-file=${{ inputs.environment }}.tfvars
+          -var image_tag=${GITHUB_SHA}
+          -var acr_login_server=${{ vars.ACR_LOGIN_SERVER }}
+          -var acr_id=${{ vars.ACR_ID }}
+
+      - name: Smoke test
+        working-directory: infra-azure/envs/${{ inputs.environment }}
+        run: |
+          url="$(terraform output -raw url)"
+          # Scale-to-zero: the first request can take ~20s while a replica starts.
+          for i in $(seq 1 12); do
+            curl -fsS "$url/health" && break
+            sleep 10
+          done
+          ../../../scripts/smoke-test.sh "$url"

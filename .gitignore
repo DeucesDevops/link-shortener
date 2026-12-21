@@ -8,4 +8,6 @@ __pycache__/
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+# Per-environment settings hold no secrets and the deploy workflow needs them
+!infra/envs/*/*.tfvars
 tfplan

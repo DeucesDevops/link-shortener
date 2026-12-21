@@ -97,3 +97,15 @@ Environments (Settings > Environments):
 Secret `SLACK_WEBHOOK_URL`: an incoming webhook for drift alerts.
 
 All the role ARNs come from `terraform output role_arns` in `aws-landing-zone/workloads`.
+
+## Week 9 extra: join the landing zone network
+
+Set `transit_gateway_id` (and `flow_logs_bucket_arn`) in `infra/envs/dev/dev.tfvars` from the
+`aws-landing-zone` network outputs and deploy. The VPC attaches to the Transit Gateway, drops its
+own NAT gateway, and sends internet traffic through the central egress VPC. Then put the
+`transit_gateway_attachment_id` output into `SPOKE_ATTACHMENTS` in `aws-landing-zone`.
+Leave both empty to keep the VPC standalone.
+
+## Project 4: the same app on Azure
+
+See [`infra-azure/README.md`](infra-azure/README.md) and the `deploy-azure` workflow.

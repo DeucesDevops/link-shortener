@@ -131,5 +131,17 @@ output "public_subnet_ids" { value = aws_subnet.public[*].id }
 output "private_subnet_ids" { value = aws_subnet.private[*].id }
 output "transit_gateway_attachment_id" {
   description = "Add this to SPOKE_ATTACHMENTS in aws-landing-zone so the hub associates it."
-  value       = coalesce(one(aws_ec2_transit_gateway_vpc_attachment.hub[*].id), "")
+  value       = try(aws_ec2_transit_gateway_vpc_attachment.hub[0].id, "")
+}
+
+# The NAT gateway and its IP became optional (count). These keep the existing
+# ones in place instead of destroying and recreating them.
+moved {
+  from = aws_eip.nat
+  to   = aws_eip.nat[0]
+}
+
+moved {
+  from = aws_nat_gateway.this
+  to   = aws_nat_gateway.this[0]
 }
